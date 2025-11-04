@@ -1,0 +1,15 @@
+# Ignore all node_modules folders anywhere
+node_modules/
+
+# Ignore all .env files in all folders
+.env
+**/.env
+
+# Optional: OS & editor junk (not required but useful)
+.DS_Store
+*.log
+*.swp
+*.tmp
+Thumbs.db
+
+# (DO NOT ADD: *) — that would ignore everything

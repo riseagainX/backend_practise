@@ -1,0 +1,448 @@
+USE seven;
+
+CREATE TABLE `cart_items` (
+	`id` BIGINT(19) NOT NULL AUTO_INCREMENT,
+	`product_id` INT(10) NOT NULL,
+	`user_id` BIGINT(19) NOT NULL,
+	`quantity` INT(10) UNSIGNED NOT NULL,
+	`delivery_sender_name` VARCHAR(255) NULL DEFAULT NULL COLLATE 'latin1_swedish_ci',
+	`delivery_name` VARCHAR(255) NULL DEFAULT NULL COLLATE 'latin1_swedish_ci',
+	`delivery_email` VARCHAR(255) NULL DEFAULT NULL COLLATE 'latin1_swedish_ci',
+	`delivery_phone` VARCHAR(255) NULL DEFAULT NULL COLLATE 'latin1_swedish_ci',
+	`city` VARCHAR(255) NULL DEFAULT NULL COLLATE 'latin1_swedish_ci',
+	`state` VARCHAR(255) NULL DEFAULT NULL COLLATE 'latin1_swedish_ci',
+	`buy_later` CHAR(1) NOT NULL DEFAULT 'N' COLLATE 'latin1_swedish_ci',
+	`gift` ENUM('Y','N') NOT NULL DEFAULT 'N' COLLATE 'latin1_swedish_ci',
+	`gift_text` TEXT NULL DEFAULT NULL COLLATE 'latin1_swedish_ci',
+	`gift_img_url` VARCHAR(255) NULL DEFAULT NULL COLLATE 'latin1_swedish_ci',
+	`template_id` INT(10) NULL DEFAULT NULL,
+	`delivery_date` DATETIME NULL DEFAULT NULL,
+	`promocode_id` INT(10) NULL DEFAULT NULL,
+	`buynow` INT(10) NOT NULL DEFAULT '0',
+	`zero_emi_status` ENUM('A','I') NOT NULL DEFAULT 'I' COLLATE 'latin1_swedish_ci',
+	`point_against_product` INT(10) NULL DEFAULT '0',
+	`display_type` VARCHAR(10) NULL DEFAULT 'WEBSITE' COLLATE 'latin1_swedish_ci',
+	`created` DATETIME NOT NULL,
+	PRIMARY KEY (`id`) USING BTREE,
+	INDEX `cart_items_ibfk_1` (`product_id`) USING BTREE,
+	INDEX `cart_items_ibfk_2` (`promocode_id`) USING BTREE,
+	INDEX `cart_items_ibfk_4` (`user_id`, `created`) USING BTREE
+)
+COLLATE='latin1_swedish_ci'
+ENGINE=InnoDB
+AUTO_INCREMENT=1424
+;
+
+DROP PROCEDURE add_to_cart;
+
+
+
+
+
+
+
+DELIMITER $$
+
+CREATE DEFINER=`root`@`localhost` PROCEDURE `add_to_cart`(
+	IN `given_user_id` INT,
+	IN `given_product_id` INT,
+	IN `given_quantity` INT,
+	IN `given_promocode` VARCHAR(50),
+	IN `given_display_type` VARCHAR(50),
+	IN `given_delivery_name` VARCHAR(255),
+	IN `given_delivery_email` VARCHAR(255),
+	IN `given_delivery_phone` VARCHAR(100),
+	IN `given_cart_mode` INT,
+	IN `given_gift_status` ENUM('Y','N'),
+	IN `given_gift_text` TEXT,
+	IN `given_gift_img_url` VARCHAR(255),
+	IN `given_sender_name` VARCHAR(255),
+	IN `given_delivery_date` BIGINT,
+	IN `given_city` VARCHAR(250),
+	IN `given_state` VARCHAR(250)
+)
+LANGUAGE SQL
+NOT DETERMINISTIC
+CONTAINS SQL
+SQL SECURITY DEFINER
+COMMENT ''
+BEGIN
+	-- Step 1: Validate user promocode usage (dummy check here)
+	IF 1 > 2 THEN
+	    SELECT "You have already consume this promocode." AS error;
+
+    -- Step 2: Check product validity
+    ELSEIF (SELECT COUNT(*) 
+            FROM products 
+            INNER JOIN brands 
+              ON (brands.id = products.brand_id 
+                  AND brands.status = 'A' 
+                  AND (brands.is_show='N' OR brands.is_show='Y'))
+            WHERE products.id = given_product_id 
+              AND products.available_qty >= given_quantity 
+              AND products.status = 'A') = 0 THEN
+        SELECT "Invalid product." AS error;
+        
+    ELSE
+        -- Step 3: Handle promocode if provided
+        IF given_promocode IS NOT NULL THEN
+            SET @promocode_id = NULL;
+            SELECT 
+			    promocodes.id,
+                promotions.display_type,
+                promotions.value				
+			INTO 
+			    @promocode_id,
+				@display_type,
+				@promotion_val
+	    		FROM promotion_x_products 
+            INNER JOIN products 
+              ON (products.id = promotion_x_products.product_id 
+                  AND products.status = 'A' 
+                  AND products.available_qty > 0 )
+            INNER JOIN promotions 
+              ON (promotions.id = promotion_x_products.promotion_id 
+                  AND promotions.status = 'A' )
+            INNER JOIN promocodes 
+              ON (promocodes.promotion_id = promotions.id 
+                  AND promocodes.status = 'VALID' 
+                  AND (promocodes.usage_type = 'M' 
+                       OR (promocodes.usage_type = 'S' 
+                           AND promocodes.blasted = 'Y')))
+            WHERE promotion_x_products.status = 'A' 
+              AND promotion_x_products.product_id = given_product_id 
+              AND promocodes.promocode = given_promocode;
+				
+			-- If promocode valid
+			IF @promocode_id IS NOT NULL THEN
+				SET @record_row_id = (SELECT id FROM cart_items 
+                                       WHERE user_id = given_user_id 
+                                         AND product_id = given_product_id);
+					IF @record_row_id IS NOT NULL THEN
+						UPDATE cart_items 
+                           SET quantity = quantity+given_quantity 
+                         WHERE user_id=given_user_id 
+                           AND product_id = given_product_id;
+							SELECT "Item Updated  to cart." AS success,
+       ci.* FROM cart_items AS ci WHERE ci.id=@record_row_id;
+					ELSE
+						INSERT INTO cart_items 
+                          (city,state,product_id, user_id, quantity, promocode_id,
+                           delivery_name,delivery_phone,delivery_email,
+                           delivery_sender_name,gift,gift_text,gift_img_url, 
+                           created,buynow)
+						VALUES 
+                          (given_city,given_state,given_product_id, given_user_id, 
+                           given_quantity, @promocode_id,
+                           given_delivery_name,given_delivery_phone,
+                           given_delivery_email,given_sender_name,
+                           given_gift_status,given_gift_text,given_gift_img_url, 
+                           NOW(),given_cart_mode);
+						SELECT "Item added to the cart." AS success,  cart_items.* FROM cart_items WHERE 
+				cart_items.id=  LAST_INSERT_ID();
+					END IF;
+			ELSE
+				SELECT "Invalid promocode provided." AS error;
+			END IF;
+		ELSE
+		    -- Step 4: No promocode case
+		    SET @record_row_id = (SELECT id FROM cart_items 
+                                   WHERE user_id = given_user_id 
+                                     AND product_id = given_product_id);
+			IF @record_row_id IS NOT NULL THEN
+				UPDATE cart_items 
+                   SET quantity = quantity+given_quantity 
+                 WHERE user_id=given_user_id 
+                   AND product_id = given_product_id;
+			SELECT "Item Updated  to cart." AS success,
+       ci.* FROM cart_items AS ci WHERE ci.id=@record_row_id;
+			ELSE
+				INSERT INTO cart_items 
+                  (city,state,product_id, user_id, quantity, promocode_id,
+                   delivery_name,delivery_phone,delivery_email,
+                   delivery_sender_name,gift,gift_text,gift_img_url, 
+                   created,buynow)
+				VALUES 
+                  (given_city,given_state,given_product_id, given_user_id, 
+                   given_quantity,NULL,
+                   given_delivery_name,given_delivery_phone,
+                   given_delivery_email,given_sender_name,
+                   given_gift_status,given_gift_text,given_gift_img_url, 
+                   NOW(),given_cart_mode);
+				SELECT "Item added to the cart." AS success,  cart_items.* FROM cart_items WHERE 
+				cart_items.id=  LAST_INSERT_ID();
+			END IF;
+		END IF;
+    END IF;
+END  $$ 
+
+DELIMITER ;
+
+
+
+
+CALL add_to_cart(
+    101,                -- given_user_id (user ID = 101)
+    628,                 -- given_product_id (product ID = 55)
+    1,                  -- given_quantity (buying 2 units)
+    NULL,       -- given_promocode (promo applied)
+    'WEBSITE',          -- given_display_type (added via Website)
+    'Gaurav ',     -- given_delivery_name (receiver name)
+    'gaurav@example.com',-- given_delivery_email (receiver email)
+    '9876543210',       -- given_delivery_phone (receiver phone)
+    0,                  -- given_cart_mode (0 = Add to Cart, 1 = Buy Now)
+    'Y',                -- given_gift_status ('Y' = gift, 'N' = normal)
+    'Happy Birthday!',  -- given_gift_text (gift message)
+    'http://img.com/gift.jpg', -- given_gift_img_url (gift image)
+    'ritesh',       -- given_sender_name (who is sending)
+    1693958400,         -- given_delivery_date (timestamp → e.g., 6 Sep 2023 00:00:00)
+    'Delhi',            -- given_city
+    'Delhi'             -- given_state
+);
+
+
+
+
+
+
+
+/// update and delete PROCEDURE
+
+
+
+CREATE DEFINER=`root`@`localhost` PROCEDURE `update_cart_item_quantity`(
+	IN `given_cart_item_id` INT,
+	IN `given_user_id` INT,
+	IN `given_cart_item_qty` INT,
+	IN `given_update_type` INT
+)
+LANGUAGE SQL
+NOT DETERMINISTIC
+CONTAINS SQL
+SQL SECURITY DEFINER
+COMMENT ''
+BEGIN
+
+	IF (SELECT COUNT(*) FROM cart_items WHERE user_id = given_user_id AND id = given_cart_item_id) = 0 THEN
+	
+        SELECT "Not a cart item." AS error;
+
+    ELSEIF (SELECT COUNT(product.id) 
+			FROM products AS product
+
+			INNER JOIN cart_items AS cart_item ON cart_item.product_id = product.id
+
+            WHERE   product.available_qty >= given_cart_item_qty AND cart_item.id = given_cart_item_id
+            ) = 0 THEN
+
+        SELECT "Invalid product." AS error;
+
+	ELSEIF (SELECT quantity FROM cart_items WHERE user_id = given_user_id AND id = given_cart_item_id) = 1 AND given_update_type = 0 THEN
+
+	    SELECT "Can not use quantity less than 1." AS error;
+
+	
+
+	ELSEIF (SELECT quantity FROM cart_items WHERE user_id = given_user_id AND id = given_cart_item_id) = 10 AND given_update_type = 1 THEN
+
+	    SELECT "Can not use quantity greater than 10." AS error;
+
+    ELSE
+
+	    IF given_cart_item_qty IS NULL OR given_cart_item_qty > 1 THEN
+
+		    SELECT "Invalid request." AS error;
+
+		ELSE
+
+			IF given_update_type = 1 THEN
+
+				UPDATE cart_items
+
+				SET cart_items.quantity = cart_items.quantity + given_cart_item_qty
+
+				WHERE id = given_cart_item_id;
+
+				SELECT "Cart item updated successfully." AS success, given_cart_item_id as cart_item_id, quantity AS updated_quantiy FROM cart_items WHERE id = given_cart_item_id;
+
+			ELSEIF given_update_type = 0 THEN
+
+			    UPDATE cart_items
+
+				SET cart_items.quantity = cart_items.quantity - given_cart_item_qty
+
+				WHERE id = given_cart_item_id;
+
+				SELECT "Cart item updated successfully." AS success, given_cart_item_id as cart_item_id, quantity AS updated_quantiy FROM cart_items WHERE id = given_cart_item_id;
+
+			ELSE
+
+			    SELECT "Invalid request." AS error;
+
+			END IF;
+
+		END IF;
+
+    END IF;
+
+END
+
+
+
+
+
+
+
+DELIMITER $$
+CREATE DEFINER=`root`@`localhost` PROCEDURE `remove_cart_item`(
+	IN `given_cart_item_id` INT,
+	IN `given_user_id` INT
+)
+LANGUAGE SQL
+NOT DETERMINISTIC
+CONTAINS SQL
+SQL SECURITY DEFINER
+COMMENT ''
+BEGIN
+
+    DELETE FROM cart_items WHERE user_id = given_user_id AND (id = given_cart_item_id OR given_cart_item_id IS NULL);
+END  $$
+
+DELIMITER ;
+
+
+CALL remove_cart_item(1416,101);
+
+
+
+
+
+
+
+
+
+
+
+// fetch cart items PROCEDURE
+
+
+
+CALL user_cart_items_withOffer(3,NULL);
+
+DELIMITER $$
+CREATE DEFINER=`root`@`localhost` PROCEDURE `user_cart_items_withOffer`(
+    IN `given_user_id` INT,
+    IN `given_cart_item_id` INT
+)
+LANGUAGE SQL
+NOT DETERMINISTIC
+CONTAINS SQL
+SQL SECURITY DEFINER
+COMMENT ''
+BEGIN
+    /**
+    * Optimized Procedure (Cleaned Version)
+    * 1. Removed payment_methods related logic (not needed since table is missing).
+    * 2. Fetches cart items for a given user, with product, brand, and promotion details.
+    * 3. If cart_item_id is NULL → returns all cart items, else returns only that one.
+    */
+
+    -- Step 1: Remove "Buy Now" items from the cart (temporary checkout)
+    DELETE FROM cart_items WHERE user_id = given_user_id AND buynow = 1;
+
+    -- Step 2: Fetch all cart items with product, brand, and promo details
+    SELECT
+        brands.pg_default_dis AS point_ratio,                 -- Default brand discount/points
+        cart_items.id AS cart_item_id,                        -- Cart item ID
+        cart_items.quantity AS cart_item_qty,                 -- Quantity in cart
+        cart_items.delivery_name AS cart_delivery_name,       -- Delivery details
+        cart_items.delivery_email AS cart_delivery_email,
+        cart_items.delivery_phone AS cart_delivery_phone,
+        cart_items.delivery_date AS delivery_date,
+         -- Brand image/icon
+        brands.name AS brand_name,                            -- Brand name
+        brands.slug AS slug,                                  -- Brand slug (for URL)
+        brands.payu,                                          -- Payment info (from brand table)
+        brands.checkout_step AS checkout_step,                -- Checkout step info
+        products.id AS product_id,                            -- Product ID
+        products.available_qty AS product_available_qty,      -- Stock
+        products.price AS product_price,                      -- Product price
+        products.name AS product_name,                        -- Product name
+
+        -- Offer product & brand info (if promotion gives another product)
+        offer_brand.brand_icon_url AS offer_brand_icon_url,
+        offer_brand.image_url AS offer_brand_image_url,
+        offer_brand.name AS offer_brand_name,
+        offer_product.price AS offer_product_price,
+        offer_product.name AS offer_product_name,
+
+        -- Promotion details
+        promotions.value AS promocode_value,                  -- Promo value
+        promotions.offer_type AS promocode_offer_type,        -- Type of offer (e.g. flat/percent)
+        promotions.display_text AS default_offer_display_text, -- Text for display
+        promotion_x_products.product_qty AS product_qty,      -- Min qty to activate promo
+        promotion_x_products.offer_product_qty AS offer_product_qty, -- Offer product qty
+        promotion_x_products.product_discount AS product_discount,   -- Discount on main product
+        promotion_x_products.offer_product_discount AS offer_product_discount -- Discount on offer product
+    FROM cart_items 			
+    INNER JOIN products
+        ON (
+            products.status = 'A'
+            AND products.available_qty > 0
+            AND products.id = cart_items.product_id
+        )
+    INNER JOIN brands
+        ON (
+            brands.id = products.brand_id
+            AND brands.status = 'A'
+        )
+    LEFT JOIN (
+        promotion_x_products AS promotion_x_products
+        LEFT JOIN (
+            products AS offer_product
+            INNER JOIN brands AS offer_brand
+                ON (
+                    offer_brand.id = offer_product.brand_id
+                    AND offer_brand.status = 'A'
+                )
+        )
+        ON (
+            offer_product.status = 'A'
+            AND offer_product.available_qty > 0
+            AND offer_product.id = promotion_x_products.offer_product_id
+        )
+        INNER JOIN promotions AS promotions
+            ON (
+                promotions.id = promotion_x_products.promotion_id
+                AND promotions.status = 'A'
+            )
+        INNER JOIN promocodes AS promocodes
+            ON (
+                promocodes.promotion_id = promotions.id
+                AND promocodes.status = 'VALID'
+                AND (
+                    promocodes.usage_type = 'M'
+                    OR (promocodes.usage_type = 'S' AND promocodes.blasted = 'Y')
+                )
+            )
+    )
+    ON (
+        promotion_x_products.status = 'A'
+        AND promocodes.id = cart_items.promocode_id
+        AND promotion_x_products.product_id = cart_items.product_id
+        AND (
+            promotion_x_products.product_qty <= cart_items.quantity
+            OR promotion_x_products.product_qty IS NULL
+        )
+    )
+    WHERE user_id = given_user_id
+    AND (given_cart_item_id IS NULL OR cart_items.id = given_cart_item_id);
+    
+
+END$$
+
+DELIMITER ;
+
+
+
+
